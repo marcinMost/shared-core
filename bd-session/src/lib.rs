@@ -26,6 +26,7 @@
 )]
 
 pub mod activity_based;
+pub mod configuration;
 pub mod fixed;
 mod persistence;
 pub mod test;
@@ -59,9 +60,9 @@ use tokio::sync::watch;
 /// only meaningful for the current process.
 #[derive(Clone, Debug)]
 pub(crate) struct LoadedState {
-  persisted: PersistedSessionState,
-  pending_started_sessions: Vec<StartedSessionRecord>,
-  last_activity_write: Option<OffsetDateTime>,
+  pub(crate) persisted: PersistedSessionState,
+  pub(crate) pending_started_sessions: Vec<StartedSessionRecord>,
+  pub(crate) last_activity_write: Option<OffsetDateTime>,
 }
 
 //
@@ -70,9 +71,9 @@ pub(crate) struct LoadedState {
 
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Mutation {
-  persist_state: bool,
-  persist_pending: bool,
-  callback: Option<DeferredCallback>,
+  pub(crate) persist_state: bool,
+  pub(crate) persist_pending: bool,
+  pub(crate) callback: Option<DeferredCallback>,
 }
 
 impl Mutation {
@@ -87,8 +88,8 @@ impl Mutation {
 
 #[derive(Clone, Debug)]
 pub(crate) struct Initialization {
-  state: LoadedState,
-  mutation: Mutation,
+  pub(crate) state: LoadedState,
+  pub(crate) mutation: Mutation,
 }
 
 //
@@ -98,6 +99,7 @@ pub(crate) struct Initialization {
 #[derive(Clone, Debug)]
 pub(crate) enum DeferredCallback {
   ActivitySessionChanged(String),
+  SessionIdChanged(String),
 }
 
 //
@@ -165,7 +167,10 @@ impl PreparedSessionOperation {
           .map(|started| started.session_id.len())
           .sum::<usize>();
         let callback_size = match &mutation.callback {
-          Some(DeferredCallback::ActivitySessionChanged(session_id)) => session_id.len(),
+          Some(
+            DeferredCallback::ActivitySessionChanged(session_id)
+            | DeferredCallback::SessionIdChanged(session_id),
+          ) => session_id.len(),
           None => 0,
         };
 
@@ -230,6 +235,7 @@ impl BackendKind {
 }
 
 enum Backend {
+  Configuration(configuration::Strategy),
   Fixed(fixed::Strategy),
   ActivityBased(activity_based::Strategy),
 }
@@ -237,6 +243,13 @@ enum Backend {
 impl Backend {
   const fn kind(&self) -> BackendKind {
     match self {
+      Self::Configuration(strategy) => {
+        if strategy.is_activity_based() {
+          BackendKind::ActivityBased
+        } else {
+          BackendKind::Fixed
+        }
+      },
       Self::Fixed(_) => BackendKind::Fixed,
       Self::ActivityBased(_) => BackendKind::ActivityBased,
     }
@@ -262,6 +275,7 @@ impl BackendState {
 
 pub struct Strategy {
   backend: Backend,
+  configuration_callbacks: Option<Arc<dyn configuration::Callbacks>>,
   store: Store,
   state: parking_lot::Mutex<Option<LoadedState>>,
   update_tx: watch::Sender<u64>,
@@ -270,10 +284,34 @@ pub struct Strategy {
 
 impl Strategy {
   #[must_use]
+  pub fn configuration(
+    sdk_directory: impl AsRef<Path>,
+    initial_session_id: Option<String>,
+    inactivity_timeout: Option<time::Duration>,
+    callbacks: Arc<dyn configuration::Callbacks>,
+    time_provider: Arc<dyn TimeProvider>,
+  ) -> Self {
+    let (update_tx, _) = watch::channel(0);
+    Self {
+      backend: Backend::Configuration(configuration::Strategy::new(
+        initial_session_id,
+        inactivity_timeout,
+        time_provider,
+      )),
+      configuration_callbacks: Some(callbacks),
+      store: Store::new(sdk_directory),
+      state: parking_lot::Mutex::new(None),
+      update_tx,
+      callback_in_progress: Box::new(ThreadLocal::new()),
+    }
+  }
+
+  #[must_use]
   pub fn fixed(sdk_directory: impl AsRef<Path>, callbacks: Arc<dyn fixed::Callbacks>) -> Self {
     let (update_tx, _) = watch::channel(0);
     Self {
       backend: Backend::Fixed(fixed::Strategy::new(callbacks)),
+      configuration_callbacks: None,
       store: Store::new(sdk_directory),
       state: parking_lot::Mutex::new(None),
       update_tx,
@@ -295,6 +333,7 @@ impl Strategy {
         callbacks,
         time_provider,
       )),
+      configuration_callbacks: None,
       store: Store::new(sdk_directory),
       state: parking_lot::Mutex::new(None),
       update_tx,
@@ -327,6 +366,7 @@ impl Strategy {
         // Session reads and activity updates share the same mutation path so activity-based
         // sessions can rotate or persist last-activity state while fixed sessions stay unchanged.
         let mutation = match &self.backend {
+          Backend::Configuration(strategy) => strategy.on_session_id(state),
           Backend::Fixed(_) => fixed::Strategy::on_session_id(state),
           Backend::ActivityBased(strategy) => strategy.on_session_id(state),
         };
@@ -378,11 +418,18 @@ impl Strategy {
   }
 
   pub fn prepare_start_new_session(&self) -> anyhow::Result<PreparedSessionOperation> {
+    self.prepare_start_new_session_with_id(None)
+  }
+
+  pub fn prepare_start_new_session_with_id(
+    &self,
+    session_id: Option<String>,
+  ) -> anyhow::Result<PreparedSessionOperation> {
     self.ensure_not_in_callback("start_new_session")?;
 
     let (state, mutation) = {
       let mut guard = self.state.lock();
-      self.start_new_session_locked(&mut guard)
+      self.start_new_session_locked(&mut guard, session_id)
     };
 
     Ok(PreparedSessionOperation::follow_up(state, mutation))
@@ -609,6 +656,7 @@ impl Strategy {
     }
 
     match &self.backend {
+      Backend::Configuration(strategy) => strategy.initialize(persisted, pending_started_sessions),
       Backend::Fixed(strategy) => {
         self.with_callback_guard(|| strategy.initialize(persisted, pending_started_sessions))
       },
@@ -625,6 +673,9 @@ impl Strategy {
     // fresh session boundary. We still preserve the old current session as previous-process state
     // by routing through the existing explicit-rotation path.
     match &self.backend {
+      Backend::Configuration(strategy) => {
+        strategy.start_new_session(None, None, Some(persisted), pending_started_sessions)
+      },
       Backend::Fixed(strategy) => self.with_callback_guard(|| {
         strategy.start_new_session(None, Some(persisted), pending_started_sessions)
       }),
@@ -673,6 +724,7 @@ impl Strategy {
   fn start_new_session_locked(
     &self,
     guard: &mut parking_lot::MutexGuard<'_, Option<LoadedState>>,
+    session_id: Option<String>,
   ) -> (LoadedState, Mutation) {
     // Explicit session rotation re-reads persisted state so the durable queue remains the source
     // of truth even if this process has not initialized the in-memory cache yet.
@@ -688,6 +740,12 @@ impl Strategy {
     );
 
     let initialization = match &self.backend {
+      Backend::Configuration(strategy) => strategy.start_new_session(
+        session_id,
+        guard.as_ref(),
+        persisted,
+        pending_started_sessions,
+      ),
       Backend::Fixed(strategy) => self.with_callback_guard(|| {
         strategy.start_new_session(guard.as_ref(), persisted, pending_started_sessions)
       }),
@@ -794,6 +852,14 @@ impl Strategy {
         );
         if let Backend::ActivityBased(strategy) = &self.backend {
           self.with_callback_guard(|| strategy.run_callback(&session_id));
+        }
+      },
+      Some(DeferredCallback::SessionIdChanged(session_id)) => {
+        log::debug!(
+          "dispatching deferred configured session callback: current_session_id={session_id}"
+        );
+        if let Some(callbacks) = &self.configuration_callbacks {
+          self.with_callback_guard(|| callbacks.session_id_changed(&session_id));
         }
       },
       None => {},

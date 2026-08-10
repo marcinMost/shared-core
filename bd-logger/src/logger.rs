@@ -550,10 +550,16 @@ impl LoggerHandle {
   }
 
   pub fn start_new_session(&self) -> anyhow::Result<()> {
+    self.start_new_session_with_id(None)
+  }
+
+  pub fn start_new_session_with_id(&self, session_id: Option<String>) -> anyhow::Result<()> {
     let is_allowed = LOGGER_GUARD.with(|cell| cell.try_borrow().is_ok());
 
     if is_allowed {
-      let prepared = self.session_strategy.prepare_start_new_session()?;
+      let prepared = self
+        .session_strategy
+        .prepare_start_new_session_with_id(session_id)?;
       let callback = self
         .tx
         .persist_prepared_session(prepared, async_log_buffer::SESSION_BRIDGE_TIMEOUT)?;
