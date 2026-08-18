@@ -13,6 +13,7 @@ use nom::multi::many1;
 use nom::{IResult, Parser};
 
 pub mod android;
+pub mod dart;
 mod input;
 pub mod javascript;
 

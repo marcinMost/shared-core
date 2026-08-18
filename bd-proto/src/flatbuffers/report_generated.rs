@@ -50,10 +50,10 @@ pub mod v_1 {
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_REPORT_TYPE: i8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_REPORT_TYPE: i8 = 8;
+pub const ENUM_MAX_REPORT_TYPE: i8 = 10;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_REPORT_TYPE: [ReportType; 9] = [
+pub const ENUM_VALUES_REPORT_TYPE: [ReportType; 11] = [
   ReportType::Unknown,
   ReportType::AppNotResponding,
   ReportType::HandledError,
@@ -63,6 +63,8 @@ pub const ENUM_VALUES_REPORT_TYPE: [ReportType; 9] = [
   ReportType::StrictModeViolation,
   ReportType::JavaScriptNonFatalError,
   ReportType::JavaScriptFatalError,
+  ReportType::DartNonFatalError,
+  ReportType::DartFatalError,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -79,9 +81,11 @@ impl ReportType {
   pub const StrictModeViolation: Self = Self(6);
   pub const JavaScriptNonFatalError: Self = Self(7);
   pub const JavaScriptFatalError: Self = Self(8);
+  pub const DartNonFatalError: Self = Self(9);
+  pub const DartFatalError: Self = Self(10);
 
   pub const ENUM_MIN: i8 = 0;
-  pub const ENUM_MAX: i8 = 8;
+  pub const ENUM_MAX: i8 = 10;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::Unknown,
     Self::AppNotResponding,
@@ -92,6 +96,8 @@ impl ReportType {
     Self::StrictModeViolation,
     Self::JavaScriptNonFatalError,
     Self::JavaScriptFatalError,
+    Self::DartNonFatalError,
+    Self::DartFatalError,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -105,6 +111,8 @@ impl ReportType {
       Self::StrictModeViolation => Some("StrictModeViolation"),
       Self::JavaScriptNonFatalError => Some("JavaScriptNonFatalError"),
       Self::JavaScriptFatalError => Some("JavaScriptFatalError"),
+      Self::DartNonFatalError => Some("DartNonFatalError"),
+      Self::DartFatalError => Some("DartFatalError"),
       _ => None,
     }
   }
@@ -353,15 +361,16 @@ impl flatbuffers::SimpleToVerifyInSlice for Architecture {}
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 pub const ENUM_MIN_FRAME_TYPE: i8 = 0;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
-pub const ENUM_MAX_FRAME_TYPE: i8 = 4;
+pub const ENUM_MAX_FRAME_TYPE: i8 = 5;
 #[deprecated(since = "2.0.0", note = "Use associated constants instead. This will no longer be generated in 2021.")]
 #[allow(non_camel_case_types)]
-pub const ENUM_VALUES_FRAME_TYPE: [FrameType; 5] = [
+pub const ENUM_VALUES_FRAME_TYPE: [FrameType; 6] = [
   FrameType::Unknown,
   FrameType::JVM,
   FrameType::DWARF,
   FrameType::AndroidNative,
   FrameType::JavaScript,
+  FrameType::Dart,
 ];
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -374,15 +383,17 @@ impl FrameType {
   pub const DWARF: Self = Self(2);
   pub const AndroidNative: Self = Self(3);
   pub const JavaScript: Self = Self(4);
+  pub const Dart: Self = Self(5);
 
   pub const ENUM_MIN: i8 = 0;
-  pub const ENUM_MAX: i8 = 4;
+  pub const ENUM_MAX: i8 = 5;
   pub const ENUM_VALUES: &'static [Self] = &[
     Self::Unknown,
     Self::JVM,
     Self::DWARF,
     Self::AndroidNative,
     Self::JavaScript,
+    Self::Dart,
   ];
   /// Returns the variant's name or "" if unknown.
   pub fn variant_name(self) -> Option<&'static str> {
@@ -392,6 +403,7 @@ impl FrameType {
       Self::DWARF => Some("DWARF"),
       Self::AndroidNative => Some("AndroidNative"),
       Self::JavaScript => Some("JavaScript"),
+      Self::Dart => Some("Dart"),
       _ => None,
     }
   }
